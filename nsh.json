@@ -1,0 +1,12 @@
+{
+  "name": "NetSplit HUD",
+  "id": "dev.netsplit.hud",
+  "version": "1.0.0",
+  "build": 1,
+  "singleInstance": true,
+  "dependencies": {
+    "netsplit-hud-native": {
+      "path": "ext/netsplit-hud-native"
+    }
+  }
+}
