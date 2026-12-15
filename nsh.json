@@ -8,7 +8,8 @@
   "capabilities": {
     "windows": {
       "overlay": true
-    }
+    },
+    "application": true
   },
   "dependencies": {
     "netsplit-hud-native": {

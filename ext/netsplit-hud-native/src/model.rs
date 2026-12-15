@@ -30,9 +30,12 @@ pub struct HudConfig {
     /// Show short app labels under icons
     #[serde(default)]
     pub show_app_names: bool,
-    /// Icon tile size: "sm" | "md" | "lg"
+    /// Icon tile size: "mini" | "sm" | "md" | "lg"
     #[serde(default = "default_icon_size")]
     pub icon_size: String,
+    /// Window z-order level: "desktopIcon" (bottom) | "normal" | "floating"
+    #[serde(default = "default_window_level")]
+    pub window_level: String,
     /// Mock mode: "off" | "normal" | "leak" | "offline"
     #[serde(default = "default_mock")]
     pub mock_scenario: String,
@@ -70,6 +73,10 @@ fn default_icon_size() -> String {
     "lg".to_string()
 }
 
+fn default_window_level() -> String {
+    "desktopIcon".to_string()
+}
+
 impl Default for HudConfig {
     fn default() -> Self {
         Self {
@@ -83,6 +90,7 @@ impl Default for HudConfig {
             opacity: default_opacity(),
             show_app_names: false,
             icon_size: default_icon_size(),
+            window_level: default_window_level(),
             mock_scenario: default_mock(),
             ip_aliases: std::collections::HashMap::new(),
         }

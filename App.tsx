@@ -19,6 +19,7 @@ import { Select, Slider } from "nsh/base";
 import { NetMonitor } from "netsplit-hud-native";
 import { formatSpeedPair } from "./src/format";
 import { browserIcon, fallbackAppIcon, ICONS } from "./src/icons";
+import appIcon from "./assets/icon.png";
 import {
   DEFAULT_CONFIG,
   type AppEntry,
@@ -64,6 +65,7 @@ const configSig = signal<HudConfig>(initialConfig);
 const collapsedSig = signal<boolean>(initialCollapsed);
 const clickThroughSig = signal<boolean>(false);
 const settingsOpenSig = signal<boolean>(false);
+const hudHoveredSig = signal<boolean>(false);
 const hoverDetailSig = signal<string>("");
 const snapshotSig = signal<TelemetrySnapshot | null>(null);
 const winRefSig = signal<WindowRef | null>(null);
@@ -107,7 +109,7 @@ function openSettings() {
       resizable: false,
       closeOnPress: true,
       closeOnEscape: true,
-      defaultSize: { width: 320, height: 335 },
+      defaultSize: { width: 320, height: 390 },
       defaultPosition: "parentCenter",
     });
     settingsWinRefSig.set(ref);
@@ -665,6 +667,27 @@ function SettingsDialogContent() {
                 </View>
 
                 <View style={{ gap: 5 }}>
+                  <Text style={{ fontSize: 11, color: "#a1a1aa" }}>窗口层级</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                    <PillChip
+                      label="置底（桌面层）"
+                      active={cfg.windowLevel === "desktopIcon"}
+                      onPress={() => updateConfig({ windowLevel: "desktopIcon" })}
+                    />
+                    <PillChip
+                      label="普通"
+                      active={cfg.windowLevel === "normal"}
+                      onPress={() => updateConfig({ windowLevel: "normal" })}
+                    />
+                    <PillChip
+                      label="置顶"
+                      active={cfg.windowLevel === "floating"}
+                      onPress={() => updateConfig({ windowLevel: "floating" })}
+                    />
+                  </View>
+                </View>
+
+                <View style={{ gap: 5 }}>
                   <Text style={{ fontSize: 11, color: "#a1a1aa" }}>显示选项</Text>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
                     <PillChip
@@ -780,75 +803,133 @@ function HudApp() {
     cleanup(() => GlobalShortcut.unregister("ctrl+alt+p"));
   });
 
-  // Sync Windows System Tray icon & menu reactively
+  // Sync Windows System Tray icon & menu reactively (decoupled from 1s snapshotSig ticks
+  // so right-click tray menus are never dismissed while browsing)
   effect(() => {
     const cfg = configSig();
     const collapsed = collapsedSig();
     const ct = clickThroughSig();
-    const snap = snapshotSig();
-    const hasLeak = (snap?.alerts ?? []).some((a) => a.kind === "leak");
+    const settingsOpen = settingsOpenSig();
 
     Tray.set({
-      icon: ICONS.tray,
-      tooltip: hasLeak
-        ? "NetSplit HUD — 检测到敏感应用越界告警！"
-        : "NetSplit HUD — 双网卡实时分流监控",
+      icon: appIcon,
+      tooltip: "NetSplit HUD — 双网卡实时分流监控",
       onClick: () => {
         collapsedSig.update((v) => !v);
         winRefSig()?.show();
       },
       menu: [
         {
-          label: collapsed ? "展开双网卡浮窗" : "收起为极简胶囊",
-          onSelect: () => collapsedSig.update((v) => !v),
-        },
-        {
-          label: ct ? "关闭鼠标穿透 (Ctrl+Alt+P)" : "开启鼠标穿透 (Ctrl+Alt+P)",
-          checked: ct,
-          onSelect: () => clickThroughSig.update((v) => !v),
-        },
-        {
-          label: cfg.layout === "horizontal" ? "切换为上下分栏" : "切换为左右分栏",
-          onSelect: () =>
-            updateConfig({
-              layout: cfg.layout === "horizontal" ? "vertical" : "horizontal",
-            }),
-        },
-        { type: "separator" },
-        {
-          label: "数据源：实时监控",
-          checked: cfg.mockScenario === "off",
-          onSelect: () => updateConfig({ mockScenario: "off" }),
-        },
-        {
-          label: "数据源：仿真 · 正常双网卡",
-          checked: cfg.mockScenario === "normal",
-          onSelect: () => updateConfig({ mockScenario: "normal" }),
-        },
-        {
-          label: "数据源：仿真 · 串网越界告警",
-          checked: cfg.mockScenario === "leak",
-          onSelect: () => updateConfig({ mockScenario: "leak" }),
-        },
-        {
-          label: "数据源：仿真 · 热点断开提醒",
-          checked: cfg.mockScenario === "offline",
-          onSelect: () => updateConfig({ mockScenario: "offline" }),
-        },
-        { type: "separator" },
-        {
-          label: settingsOpenSig() ? "关闭设置面板" : "打开设置面板",
+          label: settingsOpen ? "关闭设置窗口" : "打开设置窗口",
           onSelect: () => {
             collapsedSig.set(false);
             toggleSettings();
           },
         },
         {
+          label: collapsed ? "展开双网卡浮窗" : "收起为极简胶囊",
+          onSelect: () => {
+            collapsedSig.update((v) => !v);
+            winRefSig()?.show();
+          },
+        },
+        {
+          label: "鼠标穿透 (Ctrl+Alt+P)",
+          checked: ct,
+          onSelect: () => clickThroughSig.update((v) => !v),
+        },
+        { type: "separator" },
+        {
+          label: "窗口层级",
+          submenu: [
+            {
+              label: "置底（桌面层）",
+              checked: cfg.windowLevel === "desktopIcon",
+              onSelect: () => updateConfig({ windowLevel: "desktopIcon" }),
+            },
+            {
+              label: "普通",
+              checked: cfg.windowLevel === "normal",
+              onSelect: () => updateConfig({ windowLevel: "normal" }),
+            },
+            {
+              label: "置顶",
+              checked: cfg.windowLevel === "floating",
+              onSelect: () => updateConfig({ windowLevel: "floating" }),
+            },
+          ],
+        },
+        {
+          label: "分栏布局",
+          submenu: [
+            {
+              label: "左右分栏",
+              checked: cfg.layout === "horizontal",
+              onSelect: () => updateConfig({ layout: "horizontal" }),
+            },
+            {
+              label: "上下分栏",
+              checked: cfg.layout === "vertical",
+              onSelect: () => updateConfig({ layout: "vertical" }),
+            },
+          ],
+        },
+        {
+          label: "图标尺寸",
+          submenu: [
+            {
+              label: "Mini",
+              checked: cfg.iconSize === "mini",
+              onSelect: () => updateConfig({ iconSize: "mini" }),
+            },
+            {
+              label: "小",
+              checked: cfg.iconSize === "sm",
+              onSelect: () => updateConfig({ iconSize: "sm" }),
+            },
+            {
+              label: "中",
+              checked: cfg.iconSize === "md",
+              onSelect: () => updateConfig({ iconSize: "md" }),
+            },
+            {
+              label: "大",
+              checked: cfg.iconSize === "lg",
+              onSelect: () => updateConfig({ iconSize: "lg" }),
+            },
+          ],
+        },
+        {
+          label: "显示选项",
+          submenu: [
+            {
+              label: "显示应用名称",
+              checked: cfg.showAppNames,
+              onSelect: () => updateConfig({ showAppNames: !cfg.showAppNames }),
+            },
+            {
+              label: "隐藏系统进程",
+              checked: cfg.hideSystemProcesses,
+              onSelect: () =>
+                updateConfig({ hideSystemProcesses: !cfg.hideSystemProcesses }),
+            },
+          ],
+        },
+        { type: "separator" },
+        {
           label: "退出 NetSplit HUD",
           onSelect: () => Application.quit(),
         },
       ],
     });
+  });
+
+  // Sync window z-order level reactively (desktopIcon / normal / floating)
+  effect(() => {
+    const win = winRefSig();
+    const level = configSig().windowLevel;
+    if (!win) return;
+    win.set({ level });
   });
 
   // Adjust window width only when collapsed state or layout mode actually changes
@@ -975,6 +1056,8 @@ function HudApp() {
     return (
       <View
         testID="hud-root"
+        onMouseEnter={() => hudHoveredSig.set(true)}
+        onMouseLeave={() => hudHoveredSig.set(false)}
         style={{
           flex: 1,
           position: "relative",
@@ -1063,101 +1146,113 @@ function HudApp() {
             }}
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            {/* 分栏切换 */}
-            <View
-              testID="btn-layout"
-              tooltip={renderTooltip("切换左右 / 上下分栏")}
-              onPress={() => {
-                const cur = configSig().layout;
-                updateConfig({ layout: cur === "vertical" ? "horizontal" : "vertical" });
-              }}
-              hoverStyle={{ backgroundColor: "rgba(255,255,255,0.10)" }}
-              style={{
-                width: 24,
-                height: 22,
-                borderRadius: 5,
-                borderWidth: 1,
-                borderColor: "rgba(255,255,255,0.09)",
-                backgroundColor: "rgba(24,24,27,0.7)",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {() => (
-                <Image
-                  src={configSig().layout === "vertical" ? ICONS.columns : ICONS.rows}
-                  style={{ width: 12, height: 12 }}
-                />
-              )}
-            </View>
+          {() => {
+            const visible = hudHoveredSig() || settingsOpenSig();
+            return (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  opacity: visible ? 1 : 0,
+                }}
+              >
+                {/* 分栏切换 */}
+                <View
+                  testID="btn-layout"
+                  tooltip={renderTooltip("切换左右 / 上下分栏")}
+                  onPress={() => {
+                    const cur = configSig().layout;
+                    updateConfig({ layout: cur === "vertical" ? "horizontal" : "vertical" });
+                  }}
+                  hoverStyle={{ backgroundColor: "rgba(255,255,255,0.10)" }}
+                  style={{
+                    width: 24,
+                    height: 22,
+                    borderRadius: 5,
+                    borderWidth: 1,
+                    borderColor: "rgba(255,255,255,0.09)",
+                    backgroundColor: "rgba(24,24,27,0.7)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {() => (
+                    <Image
+                      src={configSig().layout === "vertical" ? ICONS.columns : ICONS.rows}
+                      style={{ width: 12, height: 12 }}
+                    />
+                  )}
+                </View>
 
-            {/* 鼠标穿透 */}
-            <View
-              testID="btn-clickthrough"
-              tooltip={renderTooltip("开启鼠标穿透", "按 Ctrl+Alt+P 随时恢复")}
-              onPress={() => clickThroughSig.update((v) => !v)}
-              hoverStyle={{ backgroundColor: "rgba(255,255,255,0.10)" }}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 3,
-                paddingHorizontal: 6,
-                height: 22,
-                borderRadius: 5,
-                borderWidth: 1,
-                borderColor: "rgba(255,255,255,0.09)",
-                backgroundColor: "rgba(24,24,27,0.7)",
-              }}
-            >
-              <Image src={ICONS.pointer} style={{ width: 11, height: 11 }} />
-              {() => (
-                <Text style={{ fontSize: 11, color: clickThroughSig() ? "#fafafa" : "#a1a1aa" }}>
-                  穿透
-                </Text>
-              )}
-            </View>
+                {/* 鼠标穿透 */}
+                <View
+                  testID="btn-clickthrough"
+                  tooltip={renderTooltip("开启鼠标穿透", "按 Ctrl+Alt+P 随时恢复")}
+                  onPress={() => clickThroughSig.update((v) => !v)}
+                  hoverStyle={{ backgroundColor: "rgba(255,255,255,0.10)" }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 3,
+                    paddingHorizontal: 6,
+                    height: 22,
+                    borderRadius: 5,
+                    borderWidth: 1,
+                    borderColor: "rgba(255,255,255,0.09)",
+                    backgroundColor: "rgba(24,24,27,0.7)",
+                  }}
+                >
+                  <Image src={ICONS.pointer} style={{ width: 11, height: 11 }} />
+                  {() => (
+                    <Text style={{ fontSize: 11, color: clickThroughSig() ? "#fafafa" : "#a1a1aa" }}>
+                      穿透
+                    </Text>
+                  )}
+                </View>
 
-            {/* 收起成胶囊 */}
-            <View
-              testID="btn-collapse"
-              tooltip={renderTooltip("收起为极简胶囊")}
-              onPress={() => collapsedSig.set(true)}
-              hoverStyle={{ backgroundColor: "rgba(255,255,255,0.10)" }}
-              style={{
-                width: 24,
-                height: 22,
-                borderRadius: 5,
-                borderWidth: 1,
-                borderColor: "rgba(255,255,255,0.09)",
-                backgroundColor: "rgba(24,24,27,0.7)",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Image src={ICONS.minimize} style={{ width: 12, height: 12 }} />
-            </View>
+                {/* 收起成胶囊 */}
+                <View
+                  testID="btn-collapse"
+                  tooltip={renderTooltip("收起为极简胶囊")}
+                  onPress={() => collapsedSig.set(true)}
+                  hoverStyle={{ backgroundColor: "rgba(255,255,255,0.10)" }}
+                  style={{
+                    width: 24,
+                    height: 22,
+                    borderRadius: 5,
+                    borderWidth: 1,
+                    borderColor: "rgba(255,255,255,0.09)",
+                    backgroundColor: "rgba(24,24,27,0.7)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Image src={ICONS.minimize} style={{ width: 12, height: 12 }} />
+                </View>
 
-            {/* 独立设置弹窗按钮 */}
-            <View
-              testID="btn-settings"
-              tooltip={renderTooltip("打开设置弹窗")}
-              onPress={toggleSettings}
-              hoverStyle={{ backgroundColor: "rgba(255,255,255,0.10)" }}
-              style={{
-                width: 24,
-                height: 22,
-                borderRadius: 5,
-                borderWidth: 1,
-                borderColor: "rgba(255,255,255,0.09)",
-                backgroundColor: "rgba(24,24,27,0.7)",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Image src={ICONS.settings} style={{ width: 12, height: 12 }} />
-            </View>
-          </View>
+                {/* 独立设置弹窗按钮 */}
+                <View
+                  testID="btn-settings"
+                  tooltip={renderTooltip("打开设置弹窗")}
+                  onPress={toggleSettings}
+                  hoverStyle={{ backgroundColor: "rgba(255,255,255,0.10)" }}
+                  style={{
+                    width: 24,
+                    height: 22,
+                    borderRadius: 5,
+                    borderWidth: 1,
+                    borderColor: "rgba(255,255,255,0.09)",
+                    backgroundColor: "rgba(24,24,27,0.7)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Image src={ICONS.settings} style={{ width: 12, height: 12 }} />
+                </View>
+              </View>
+            );
+          }}
         </View>
 
         {/* 告警 / 提醒条（细粒度响应） */}
@@ -1320,7 +1415,7 @@ mount(() => {
       title="NetSplit HUD"
       kind="overlay"
       frame="none"
-      level="floating"
+      level={initialConfig.windowLevel}
       movable={true}
       transparent={true}
       backdrop="none"

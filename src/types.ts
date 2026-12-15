@@ -9,6 +9,7 @@ export interface HudConfig {
   opacity: number;
   showAppNames: boolean;
   iconSize: "mini" | "sm" | "md" | "lg";
+  windowLevel: "desktopIcon" | "normal" | "floating";
   mockScenario: "off" | "normal" | "leak" | "offline";
   ipAliases: Record<string, string>;
 }
@@ -100,6 +101,7 @@ export const DEFAULT_CONFIG: HudConfig = {
   opacity: 0.78,
   showAppNames: false,
   iconSize: "lg",
+  windowLevel: "desktopIcon",
   mockScenario: "off",
   ipAliases: {},
 };
