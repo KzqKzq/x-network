@@ -58,11 +58,5 @@ nsh package --target windows -o dist
 │   ├── icons.ts                  # SVG 图标与回退图标
 │   └── format.ts                 # 速率格式化工具
 └── ext/netsplit-hud-native/      # Rust 原生采集与融合模块 (nshm)
-    └── src/
-        ├── lib.rs                # NetMonitor 主引擎、防闪烁状态机、配置持久化
-        ├── win_net.rs            # Win32 网卡/TCP表/进程图标提取
-        ├── clash.rs              # 本地路由控制接口连接与解析
-        ├── domain.rs             # 主域名提取 (eTLD+1) 与浏览器/系统进程识别
-        ├── mock.rs               # 本地仿真数据生成器
-        └── model.rs              # 序列化数据结构
+    └── src/                      # 网卡速率采集、图标提取、域名聚合与状态机
 ```
