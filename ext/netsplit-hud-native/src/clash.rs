@@ -59,8 +59,8 @@ struct RawMeta {
     process_path: String,
 }
 
-/// Attempts to locate Clash Verge / Mihomo `external-controller` and `secret` from known config paths.
-pub fn discover_clash_controller() -> (String, String) {
+/// Attempts to locate Clash Verge / Mihomo `external-controller`, `external-controller-pipe`, and `secret` from known config paths.
+pub fn discover_clash_controller() -> (String, String, String) {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(appdata) = std::env::var("APPDATA") {
         let base = PathBuf::from(&appdata);
@@ -77,30 +77,37 @@ pub fn discover_clash_controller() -> (String, String) {
     for path in candidates {
         if let Ok(text) = std::fs::read_to_string(&path) {
             let mut controller = String::new();
+            let mut pipe = String::new();
             let mut secret = String::new();
             for line in text.lines() {
                 let trimmed = line.trim();
                 if let Some(rest) = trimmed.strip_prefix("external-controller:") {
                     controller = rest.trim().trim_matches(|c| c == '\'' || c == '"').to_string();
+                } else if let Some(rest) = trimmed.strip_prefix("external-controller-pipe:") {
+                    pipe = rest.trim().trim_matches(|c| c == '\'' || c == '"').to_string();
                 } else if let Some(rest) = trimmed.strip_prefix("secret:") {
                     secret = rest.trim().trim_matches(|c| c == '\'' || c == '"').to_string();
                 }
             }
-            if !controller.is_empty() {
+            if !controller.is_empty() || !pipe.is_empty() {
                 if controller.starts_with(':') {
                     controller = format!("127.0.0.1{controller}");
                 }
-                return (controller, secret);
+                return (controller, pipe, secret);
             }
         }
     }
 
-    ("127.0.0.1:9097".to_string(), String::new())
+    (
+        "127.0.0.1:9097".to_string(),
+        r"\\.\pipe\verge-mihomo".to_string(),
+        String::new(),
+    )
 }
 
-/// Fetches current Mihomo `/connections` over localhost HTTP/1.1 with a tight timeout.
+/// Fetches current Mihomo `/connections` over localhost HTTP/1.1 or Windows Named Pipe.
 pub fn fetch_clash_connections(configured_controller: &str, configured_secret: &str) -> ClashSnapshot {
-    let (auto_ctrl, auto_secret) = discover_clash_controller();
+    let (auto_ctrl, auto_pipe, auto_secret) = discover_clash_controller();
     let controller = if configured_controller.trim().is_empty() {
         auto_ctrl
     } else {
@@ -112,10 +119,17 @@ pub fn fetch_clash_connections(configured_controller: &str, configured_secret: &
         configured_secret.trim().to_string()
     };
 
-    // Try primary controller, then common Clash Verge fallback port 9090 if auto
-    let mut to_try = vec![controller.clone()];
-    if configured_controller.trim().is_empty() && controller != "127.0.0.1:9090" {
-        to_try.push("127.0.0.1:9090".to_string());
+    // 1. Try TCP HTTP controllers if configured/present
+    let mut to_try: Vec<String> = Vec::new();
+    if !controller.is_empty() {
+        to_try.push(controller.clone());
+    }
+    if configured_controller.trim().is_empty() {
+        for fallback in ["127.0.0.1:9097", "127.0.0.1:9090"] {
+            if !to_try.iter().any(|x| x == fallback) {
+                to_try.push(fallback.to_string());
+            }
+        }
     }
 
     for target in to_try {
@@ -128,11 +142,48 @@ pub fn fetch_clash_connections(configured_controller: &str, configured_secret: &
         }
     }
 
+    // 2. Fallback to Clash Verge Windows Named Pipe (e.g. \\.\pipe\verge-mihomo)
+    #[cfg(windows)]
+    {
+        let pipe_path = if !auto_pipe.is_empty() {
+            auto_pipe
+        } else {
+            r"\\.\pipe\verge-mihomo".to_string()
+        };
+        if let Some(conns) = pipe_get_connections(&pipe_path, &secret) {
+            return ClashSnapshot {
+                connected: true,
+                controller: pipe_path,
+                connections: conns,
+            };
+        }
+    }
+
     ClashSnapshot {
         connected: false,
         controller,
         connections: Vec::new(),
     }
+}
+
+#[cfg(windows)]
+fn pipe_get_connections(pipe_path: &str, secret: &str) -> Option<Vec<ClashConnection>> {
+    use std::fs::OpenOptions;
+    let mut pipe = OpenOptions::new().read(true).write(true).open(pipe_path).ok()?;
+    let auth_header = if secret.is_empty() {
+        String::new()
+    } else {
+        format!("Authorization: Bearer {secret}\r\n")
+    };
+    let req = format!(
+        "GET /connections HTTP/1.1\r\nHost: localhost\r\n{auth_header}Connection: close\r\n\r\n"
+    );
+    pipe.write_all(req.as_bytes()).ok()?;
+    let _ = pipe.flush();
+
+    let mut raw = Vec::with_capacity(16 * 1024);
+    let _ = pipe.read_to_end(&mut raw);
+    parse_http_connections_response(&raw)
 }
 
 fn http_get_connections(host_port: &str, secret: &str) -> Option<Vec<ClashConnection>> {
@@ -153,7 +204,11 @@ fn http_get_connections(host_port: &str, secret: &str) -> Option<Vec<ClashConnec
 
     let mut raw = Vec::with_capacity(16 * 1024);
     let _ = stream.read_to_end(&mut raw);
-    let resp_str = String::from_utf8_lossy(&raw);
+    parse_http_connections_response(&raw)
+}
+
+fn parse_http_connections_response(raw: &[u8]) -> Option<Vec<ClashConnection>> {
+    let resp_str = String::from_utf8_lossy(raw);
     let (headers, body) = resp_str.split_once("\r\n\r\n")?;
     if !headers.contains(" 200 ") {
         return None;

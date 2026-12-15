@@ -8,6 +8,7 @@ export interface HudConfig {
   layout: "horizontal" | "vertical";
   opacity: number;
   showAppNames: boolean;
+  iconSize: "mini" | "sm" | "md" | "lg";
   mockScenario: "off" | "normal" | "leak" | "offline";
   ipAliases: Record<string, string>;
 }
@@ -98,6 +99,7 @@ export const DEFAULT_CONFIG: HudConfig = {
   layout: "horizontal",
   opacity: 0.78,
   showAppNames: false,
+  iconSize: "lg",
   mockScenario: "off",
   ipAliases: {},
 };

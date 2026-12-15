@@ -3,7 +3,13 @@
   "id": "dev.netsplit.hud",
   "version": "1.0.0",
   "build": 1,
+  "icon": "assets/icon.png",
   "singleInstance": true,
+  "capabilities": {
+    "windows": {
+      "overlay": true
+    }
+  },
   "dependencies": {
     "netsplit-hud-native": {
       "path": "ext/netsplit-hud-native"

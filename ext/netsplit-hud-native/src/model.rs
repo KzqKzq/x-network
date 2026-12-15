@@ -30,6 +30,9 @@ pub struct HudConfig {
     /// Show short app labels under icons
     #[serde(default)]
     pub show_app_names: bool,
+    /// Icon tile size: "sm" | "md" | "lg"
+    #[serde(default = "default_icon_size")]
+    pub icon_size: String,
     /// Mock mode: "off" | "normal" | "leak" | "offline"
     #[serde(default = "default_mock")]
     pub mock_scenario: String,
@@ -63,6 +66,10 @@ fn default_mock() -> String {
     "off".to_string()
 }
 
+fn default_icon_size() -> String {
+    "lg".to_string()
+}
+
 impl Default for HudConfig {
     fn default() -> Self {
         Self {
@@ -75,6 +82,7 @@ impl Default for HudConfig {
             layout: default_layout(),
             opacity: default_opacity(),
             show_app_names: false,
+            icon_size: default_icon_size(),
             mock_scenario: default_mock(),
             ip_aliases: std::collections::HashMap::new(),
         }

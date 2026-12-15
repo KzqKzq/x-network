@@ -74,7 +74,9 @@ mod imp {
         OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW,
     };
-    use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
+    use windows::Win32::UI::Shell::{
+        ExtractIconExW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
     use windows::core::{PCWSTR, PWSTR};
 
@@ -135,8 +137,9 @@ mod imp {
                     }
                     .to_string();
 
-                    let (in_octets, out_octets) = if if_index != 0 {
+                    let (in_octets, out_octets) = {
                         let mut row = MIB_IF_ROW2 {
+                            InterfaceLuid: adapter.Luid,
                             InterfaceIndex: if_index,
                             ..Default::default()
                         };
@@ -145,8 +148,6 @@ mod imp {
                         } else {
                             (0, 0)
                         }
-                    } else {
-                        (0, 0)
                     };
 
                     // Filter out virtual/disconnected noise that has no IP and isn't Ethernet/WiFi
@@ -346,11 +347,69 @@ mod imp {
         }
     }
 
+    fn has_embedded_icon(path: &str) -> bool {
+        let wide: Vec<u16> = OsString::from(path)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let count = unsafe { ExtractIconExW(PCWSTR(wide.as_ptr()), -1, None, None, 0) };
+        count > 0 && count != u32::MAX
+    }
+
+    fn resolve_icon_exe(exe_path: &str) -> Option<String> {
+        if has_embedded_icon(exe_path) {
+            return Some(exe_path.to_string());
+        }
+        // Helper/CLI exe (e.g. language_server.exe, verge-mihomo.exe, WXWorkWeb.exe) has no icon:
+        // search same directory and up to 3 parent directories for the parent GUI executable.
+        let mut dir = std::path::Path::new(exe_path).parent();
+        for _ in 0..4 {
+            let Some(d) = dir else { break };
+            if let Ok(entries) = std::fs::read_dir(d) {
+                let mut candidates: Vec<String> = Vec::new();
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("exe")).unwrap_or(false) {
+                        let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+                        if fname.contains("unins") || fname.contains("elevate") || fname.contains("crash") || fname.contains("setup") {
+                            continue;
+                        }
+                        if let Some(s) = p.to_str() {
+                            candidates.push(s.to_string());
+                        }
+                    }
+                }
+                // Prefer exe matching parent folder name (e.g. Antigravity\Antigravity.exe)
+                let dir_name = d.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+                candidates.sort_by_key(|c| {
+                    let stem = std::path::Path::new(c)
+                        .file_stem()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if !dir_name.is_empty() && (stem == dir_name || dir_name.contains(&stem)) {
+                        0
+                    } else {
+                        1
+                    }
+                });
+                for c in candidates {
+                    if has_embedded_icon(&c) {
+                        return Some(c);
+                    }
+                }
+            }
+            dir = d.parent();
+        }
+        None
+    }
+
     pub fn extract_icon_data_uri(exe_path: &str) -> Option<String> {
         if exe_path.is_empty() {
             return None;
         }
-        let wide: Vec<u16> = OsString::from(exe_path)
+        let target_exe = resolve_icon_exe(exe_path)?;
+        let wide: Vec<u16> = OsString::from(&target_exe)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
