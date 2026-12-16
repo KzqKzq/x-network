@@ -1,4 +1,4 @@
-//! Native Windows telemetry + Clash Mihomo fusion engine for NetSplit HUD.
+﻿//! Native Windows telemetry + Clash Mihomo fusion engine for NetSplit HUD.
 
 mod clash;
 mod domain;
@@ -74,6 +74,32 @@ fn is_hotspot_candidate(a: &AdapterInfo) -> bool {
         || name.contains("iphone")
 }
 
+/// Virtual / tunnel / VPN adapters that must never be mistaken for the "company" NIC
+/// (WSL, Hyper-V, VMware, VirtualBox, TUN devices, SSL VPN clients, Bluetooth PAN ...).
+fn is_virtual_adapter(a: &AdapterInfo) -> bool {
+    let desc = a.description.to_ascii_lowercase();
+    let name = a.name.to_ascii_lowercase();
+    const MARKERS: [&str; 14] = [
+        "vethernet",
+        "hyper-v",
+        "wsl",
+        "vmware",
+        "virtualbox",
+        "vmnet",
+        "loopback",
+        "bluetooth",
+        "sangfor",
+        "ssl vpn",
+        "sv-connection",
+        "tap-windows",
+        "wintun",
+        "meta tunnel",
+    ];
+    MARKERS
+        .iter()
+        .any(|m| desc.contains(m) || name.contains(m))
+}
+
 fn pick_nics(
     adapters: &[AdapterInfo],
     cfg: &HudConfig,
@@ -92,7 +118,7 @@ fn pick_nics(
             .cloned()
     };
 
-    // 2. Company NIC
+    // 2. Company NIC (virtual adapters such as WSL / Hyper-V / VPN clients are never auto-picked)
     let hotspot_name = hotspot.as_ref().map(|h| h.name.as_str()).unwrap_or("");
     let company = if !cfg.company_nic_name.is_empty() {
         adapters
@@ -102,13 +128,17 @@ fn pick_nics(
     } else {
         adapters
             .iter()
-            .find(|a| a.up && a.name != hotspot_name && a.if_type == "wifi")
+            .find(|a| a.up && a.name != hotspot_name && a.if_type == "wifi" && !is_virtual_adapter(a))
+            .or_else(|| {
+                adapters.iter().find(|a| {
+                    a.up && a.name != hotspot_name && !a.ipv4.is_empty() && !is_virtual_adapter(a)
+                })
+            })
             .or_else(|| {
                 adapters
                     .iter()
-                    .find(|a| a.up && a.name != hotspot_name && !a.ipv4.is_empty())
+                    .find(|a| a.name != hotspot_name && !is_virtual_adapter(a))
             })
-            .or_else(|| adapters.iter().find(|a| a.name != hotspot_name))
             .cloned()
     };
 
@@ -250,6 +280,13 @@ impl NetMonitor {
         let mut cur_hotspot_domains: HashMap<String, DomainEntry> = HashMap::new();
 
         // 1. Ingest Clash Mihomo `/connections` (highest fidelity: exact process + domain + chain)
+        // ProxyBridge (WinDivert) re-routes selected apps into the local proxy *before* packets leave the NIC,
+        // yet Windows' TCP table still shows them bound to the default (company) NIC. When ProxyBridge is
+        // actively relaying proxied traffic, those sensitive-app sockets are treated as diverted, not leaked.
+        let proxybridge_active = clash_snap.connections.iter().any(|c| {
+            c.process.to_ascii_lowercase().contains("proxybridge")
+                && !clash::is_direct_chain(&c.chains)
+        });
         for conn in &clash_snap.connections {
             let exe_name = if !conn.process.is_empty() {
                 conn.process.clone()
@@ -368,6 +405,13 @@ impl NetMonitor {
                 continue;
             }
 
+            // Sensitive app on the company NIC while ProxyBridge is relaying => diverted to hotspot path
+            let pre_key = domain::normalize_app_group_key(&exe_name);
+            let pre_sensitive = sensitive_set.contains(&exe_name.to_ascii_lowercase())
+                || sensitive_set.contains(&pre_key);
+            let diverted = on_company && proxybridge_active && pre_sensitive;
+            let on_company = on_company && !diverted;
+
             let icon = self.get_cached_icon(&exe_path);
 
             if let Some((browser_id, browser_name)) = domain::identify_browser(&exe_name) {
@@ -408,7 +452,12 @@ impl NetMonitor {
                 let app_key = domain::normalize_app_group_key(&exe_name);
                 let is_sensitive = sensitive_set.contains(&exe_name.to_ascii_lowercase())
                     || sensitive_set.contains(&app_key);
-                let route = if on_company {
+                let route = if diverted {
+                    format!(
+                        "ProxyBridge 接管 → Clash → {hotspot_name} ({}:{})",
+                        conn.remote_ip, conn.remote_port
+                    )
+                } else if on_company {
                     format!("直连 {company_name} ({}:{})", conn.remote_ip, conn.remote_port)
                 } else {
                     format!("直连 {hotspot_name} ({}:{})", conn.remote_ip, conn.remote_port)

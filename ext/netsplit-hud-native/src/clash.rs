@@ -257,12 +257,12 @@ fn decode_chunked(input: &str) -> String {
     out
 }
 
-/// Returns true if a Clash connection's chains represent a DIRECT (non-proxy) outbound.
+/// Returns true if a Clash connection's final outbound is DIRECT (non-proxy).
+/// Mihomo lists `chains` leaf-first (e.g. `["DIRECT", "🇨🇳 国内网站"]`), so only the leaf decides:
+/// policy-group names after it must not turn a DIRECT connection into a "proxied" one.
 pub fn is_direct_chain(chains: &[String]) -> bool {
-    if chains.is_empty() {
-        return true;
+    match chains.first() {
+        None => true,
+        Some(leaf) => leaf.eq_ignore_ascii_case("DIRECT") || leaf.eq_ignore_ascii_case("REJECT"),
     }
-    chains
-        .iter()
-        .all(|c| c.eq_ignore_ascii_case("DIRECT") || c.eq_ignore_ascii_case("REJECT"))
 }

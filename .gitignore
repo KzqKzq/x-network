@@ -1,4 +1,5 @@
 .nsh/
 target/
 dist/
+dist-*/
 ext/*/target/
